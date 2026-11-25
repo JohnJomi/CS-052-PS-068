@@ -1,0 +1,5 @@
+# fixture commands
+2026-07-20 | APPLY_MEDICAL | student=S001 from=2026-07-14 to=2026-07-16 cert=MC123
+2026-07-21 | APPLY_CONDONATION | student=S002 course=CS301
+2026-10-31 | REPORT_ELIGIBILITY | section=A asof=2026-10-31
+2026-10-31 | RUN_WARNINGS | month=2026-10

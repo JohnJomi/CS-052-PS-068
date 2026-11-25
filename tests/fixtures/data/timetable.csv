@@ -1,0 +1,8 @@
+section,weekday,period_no,course_id,is_lab
+A,MON,1,CS301,N
+A,MON,2,CS302,N
+A,TUE,1,CS301,N
+A,TUE,3,CS391,Y
+A,WED,1,CS302,N
+A,THU,1,CS301,N
+A,FRI,1,CS302,N
