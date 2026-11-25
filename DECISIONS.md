@@ -1,0 +1,19 @@
+# Decision Log
+
+Format: `D-NN | date | decision | reason`
+
+- D-01 | 2026-11-25 | Python 3.10+, stdlib + pytest | Fast to build and change live in the viva; `csv`, `decimal`, `dataclasses` cover the needs.
+- D-02 | 2026-11-25 | Medical cap uses integer floor | Avoids float error; a partial period cannot be removed.
+- D-03 | 2026-11-25 | Percentages via `Decimal` ROUND_HALF_UP, 2 dp | Exact match with expected output files.
+- D-04 | 2026-11-25 | Pure `compute(state, as_of)` | Any date is reproducible; no stored flags.
+- D-05 | 2026-11-25 | Warnings via replay of cut-offs | "Once per semester" holds regardless of run order.
+- D-06 | 2026-11-25 | Commands appended to a ledger, never mutating attendance | Auditable; no undo needed.
+- D-07 | 2026-11-25 | Thresholds in `config/rules.py` | A live rule change is one edit.
+- D-08 | 2026-11-25 | Formats isolated in `ingest/` | Real sample schemas arrive in Week 2.
+- D-09 | 2026-11-25 | Compare rounded percentages to thresholds | Matches the 75.00 vs 74.99 requirement.
+- D-10 | 2026-11-25 | Bad command lines are logged and skipped | A run never crashes on input errors.
+- D-11 | 2026-11-25 | "Conducted" is class-level (any faculty mark for the section slot) | Otherwise BR-03 admission windows have no effect.
+- D-12 | 2026-11-25 | Duty-type ODs credited only through duty caps | Counting them in BR-02 would bypass the 10%/20-day caps.
+- D-13 | 2026-11-25 | 20-day duty pool chosen once per semester, before per-course work | The cap is shared across courses.
+- D-14 | 2026-11-25 | Package named `ingest/`, not `io/` | Avoids shadowing the stdlib `io` module.
+- D-15 | 2026-11-25 | NOT_ELIGIBLE (course detention) is separate from SEMESTER_DETAINED (>= 3 courses) | They are different outcomes.
