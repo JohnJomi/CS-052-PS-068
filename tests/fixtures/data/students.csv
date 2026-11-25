@@ -1,0 +1,5 @@
+student_id,name,section,year,entry_type,admission_date,is_final_year,parent_email
+S001,Asha Rao,A,3,REGULAR,2026-07-01,N,asha.parent@example.com
+S002,Ben Thomas,A,3,REGULAR,2026-07-01,N,ben.parent@example.com
+S003,Chitra Nair,A,4,REGULAR,2026-07-01,Y,chitra.parent@example.com
+S004,Dev Menon,A,3,LATERAL,2026-07-20,N,dev.parent@example.com
