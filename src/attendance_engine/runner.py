@@ -13,11 +13,12 @@ from typing import Optional
 from config import rules
 from attendance_engine.counting import Counter
 from attendance_engine.domain.errors import CommandError, ErrorCode
-from attendance_engine.domain.enums import ODType
-from attendance_engine.domain.models import BereavementApplication, DutyApplication, MedicalApplication
+from attendance_engine.domain.enums import AttendanceStatus, ODType
+from attendance_engine.domain.models import BereavementApplication, Correction, DutyApplication, MedicalApplication
 from attendance_engine.eligibility import compute_snapshot
 from attendance_engine.leave import ApplicationLedger, adjusted_counts
-from attendance_engine.leave.validators import validate_bereavement, validate_duty, validate_medical
+from attendance_engine.leave.validators import (
+    validate_bereavement, validate_correction, validate_duty, validate_medical)
 from attendance_engine.domain.enums import CourseStatus
 from attendance_engine.eligibility.course_status import br09_classify
 from attendance_engine.eligibility.percent import pct
@@ -25,13 +26,15 @@ from attendance_engine.ingest.command_parser import ParsedCommand, parse_command
 from attendance_engine.ingest.loaders import load_all
 from attendance_engine.reports import write_eligibility
 
-IMPLEMENTED = {"APPLY_CONDONATION", "REPORT_ELIGIBILITY", "APPLY_MEDICAL", "APPLY_DUTY", "APPLY_BEREAVEMENT"}
+IMPLEMENTED = {"APPLY_CONDONATION", "REPORT_ELIGIBILITY", "APPLY_MEDICAL", "APPLY_DUTY", "APPLY_BEREAVEMENT",
+               "CORRECT", "PRINCIPAL_CORRECT"}
 
 
 @dataclass
 class RunResult:
     rejections: list[str] = field(default_factory=list)
     outputs: list[Path] = field(default_factory=list)
+    audit: list[str] = field(default_factory=list)
 
 
 class Runner:
@@ -115,6 +118,36 @@ class Runner:
         validate_bereavement(cmd.filed_date, frm, n, self.counter.cal.freeze_date(), used)
         self.ledger.add(BereavementApplication, sid, cmd.filed_date, from_date=frm, days=n)
 
+    def _correct(self, cmd: ParsedCommand, by_principal: bool) -> None:
+        a = cmd.args
+        sid, cid = a["student"], a["course"]
+        student = self.students.get(sid)
+        if student is None:
+            raise CommandError(ErrorCode.NO_STUDENT, sid)
+        if cid not in self.courses or (sid, cid) not in self.enrolled:
+            raise CommandError(ErrorCode.NO_COURSE, f"{cid} (unknown or not enrolled for {sid})")
+        try:
+            status = AttendanceStatus(a["status"].upper())
+            period = int(a["period"])
+        except ValueError:
+            raise CommandError(ErrorCode.BAD_CMD, f"bad status/period {a['status']!r}/{a['period']!r}")
+        d = _parse_date(a["date"])
+        if not any(s.period_no == period and s.course_id == cid
+                   for s in self.counter.cal.timetable_for(d, student.section)):
+            raise CommandError(ErrorCode.BAD_CMD, f"{cid} has no period {period} on {d} for section {student.section}")
+        validate_correction(cmd.filed_date, self.counter.cal.freeze_date(), by_principal)
+        old = self.counter.effective_record(sid, d, period, cid, cmd.filed_date)
+        self.counter.add_correction(Correction(sid, d, period, cid, status, a["reason"], by_principal, cmd.filed_date))
+        self.result.audit.append(
+            f"line {cmd.line_no} | {'PRINCIPAL' if by_principal else 'FACULTY'} | logged {cmd.filed_date} | "
+            f"{sid} {d} P{period} {cid} {old.status.value if old else 'UNMARKED'}->{status.value} | reason={a['reason']}")
+
+    def correct(self, cmd: ParsedCommand) -> None:
+        self._correct(cmd, by_principal=False)
+
+    def principal_correct(self, cmd: ParsedCommand) -> None:
+        self._correct(cmd, by_principal=True)
+
     def report_eligibility(self, cmd: ParsedCommand) -> None:
         as_of = self.asof_override or _parse_date(cmd.args["asof"])
         if "student" in cmd.args:
@@ -169,6 +202,7 @@ def run_all(data_dir, commands_path, out_dir, asof: Optional[date] = None) -> Ru
     lines = [f"line {e.line_no} | {e.error.code.value} | {e.error.message} | {e.raw}" for e in parse_errors]
     lines += runner.result.rejections
     lines.sort(key=lambda l: int(l.split()[1]))
+    (out / "audit.log").write_text("".join(l + "\n" for l in runner.result.audit), encoding="utf-8")
     (out / "rejections.log").write_text("".join(l + "\n" for l in lines), encoding="utf-8")
     runner.result.rejections = lines
     return runner.result

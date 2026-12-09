@@ -58,3 +58,9 @@ def validate_bereavement(filed: date, from_: date, days: int, freeze: date, alre
         raise CommandError(ErrorCode.LATE_BRV, f"filed {filed}, {(filed - from_).days} days after {from_}")
     if already_used:
         raise CommandError(ErrorCode.BRV_ONCE, "bereavement already used this semester")
+
+
+def validate_correction(filed: date, freeze: date, by_principal: bool) -> None:
+    """BR-12: a faculty CORRECT filed after the freeze date needs a principal command."""
+    if not by_principal and filed > freeze:
+        raise CommandError(ErrorCode.PRINCIPAL_REQ, f"filed {filed} after freeze {freeze}")

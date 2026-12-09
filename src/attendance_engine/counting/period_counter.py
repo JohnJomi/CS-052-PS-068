@@ -13,7 +13,7 @@ from config import rules
 from attendance_engine.calendar_svc import Calendar
 from attendance_engine.domain.dataset import DataSet
 from attendance_engine.domain.enums import AttendanceStatus, EntryType
-from attendance_engine.domain.models import AttendanceRecord, Student
+from attendance_engine.domain.models import AttendanceRecord, Correction, Student
 
 
 def br02_is_attended(rec: AttendanceRecord | None, plain_od_approved: bool) -> bool:
@@ -67,6 +67,25 @@ class Counter:
         self._plain_od: set[tuple[str, date]] = {
             (a.student_id, a.date) for a in ds.od_approvals if a.approved and not a.type.is_duty}
         self._cache: dict[tuple[str, date, str], list[tuple[date, int, int]]] = {}
+        self._corr: dict[tuple[str, date, int, str], list[Correction]] = defaultdict(list)
+        self._corr_all: list[Correction] = []
+
+    def add_correction(self, c: Correction) -> None:
+        """Append an accepted correction (D-06: overlay, the attendance rows are never mutated)."""
+        self._corr[(c.student_id, c.date, c.period_no, c.course_id)].append(c)
+        self._corr_all.append(c)
+        self._cache.clear()
+
+    def effective_record(self, sid: str, d: date, period: int, course_id: str,
+                         as_of: date) -> AttendanceRecord | None:
+        """The row after applying every correction logged on or before as_of, in filing order.
+        A corrected LATE has no minutes on the command line: treated as within grace (D-19)."""
+        rec = self._rec.get((sid, d, period, course_id))
+        for c in self._corr.get((sid, d, period, course_id), ()):
+            if c.logged_at <= as_of:
+                late = 0 if c.new_status is AttendanceStatus.LATE else None
+                rec = AttendanceRecord(d, period, course_id, sid, c.new_status, late, "CORRECTION")
+        return rec
 
     def conducted_slots(self, section: str, as_of: date, course_id: str) -> list[tuple[date, int, int]]:
         """BR-01: (date, period_no, weight) slots of the course that faculty marked for the
@@ -74,7 +93,10 @@ class Counter:
         key = (section, as_of, course_id)
         if key not in self._cache:
             out = []
-            for d, period, cid in self._marked[section]:
+            marked = set(self._marked[section])
+            marked.update((c.date, c.period_no, c.course_id) for c in self._corr_all
+                          if c.logged_at <= as_of and self._section.get(c.student_id) == section)
+            for d, period, cid in marked:
                 if cid != course_id or d > as_of:
                     continue
                 for slot in self.cal.timetable_for(d, section):
@@ -92,7 +114,7 @@ class Counter:
         for d, period, w in self.conducted_slots(student.section, as_of, course_id):
             if d < start:
                 continue
-            rec = self._rec.get((student.student_id, d, period, course_id))
+            rec = self.effective_record(student.student_id, d, period, course_id, as_of)
             out.append(SlotMark(d, period, w, br02_is_attended(rec, (student.student_id, d) in self._plain_od)))
         return out
 
