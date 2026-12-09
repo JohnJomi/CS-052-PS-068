@@ -16,7 +16,17 @@ commands are rejected; non-zero only for unreadable input files.
 
 ## Status
 
-Implemented: calendar (BR-01, BR-12 freeze date), counting (BR-01/02/03), eligibility
-(BR-07/08/09), commands `APPLY_CONDONATION` and `REPORT_ELIGIBILITY`.
-Not yet implemented (logged as `SKIPPED`): leave BR-04/05/06, warnings BR-10, fines BR-11,
-corrections, register/shortage reports, bonus features. `fine` is always 0 for now.
+All commands in `docs/architecture.md` §5 and all rules BR-01..BR-12 are implemented, with tests
+(`pytest` runs everything). Outputs written to `--out`:
+
+| File | From |
+|---|---|
+| `eligibility_<asof>.csv` | `REPORT_ELIGIBILITY` (course rows + OVERALL row with fee and fine) |
+| `register_<section>_<asof>.csv` | `REPORT_REGISTER` |
+| `shortage_<asof>.csv` | `REPORT_SHORTAGE` |
+| `letters/<student>_<level>_<cutoff>.txt` | `RUN_WARNINGS` |
+| `periods_needed_<asof>.csv`, `biometric_flags_<asof>.csv` | bonus `PERIODS_NEEDED`, `FLAG_BIOMETRIC` |
+| `rejections.log`, `audit.log` | rejected commands; every accepted correction |
+
+File formats in `docs/architecture.md` §4/§5/§10 are still ASSUMED until 10 SECONDS shares samples;
+all of that knowledge lives in `ingest/` and `reports/`.

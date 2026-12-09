@@ -20,3 +20,8 @@ Format: `D-NN | date | decision | reason`
 - D-16 | 2026-12-09 | Duty-type ODs count as absent until BR-05/06 credit them | Keeps the duty caps effective (D-12); known gap, so eligibility is understated for duty-heavy students.
 - D-17 | 2026-12-09 | Third condonation request is logged E-CONDONE-MAX but kept in the ledger | Diagram B / Example D need that course to end DETAINED.
 - D-18 | 2026-12-09 | Unimplemented commands are logged `SKIPPED`, not given an error code | The §8 code list is fixed; a skip is not a rejection of the input.
+- D-19 | 2026-12-09 | A corrected `L` status counts as within the late grace | The CORRECT command carries no minutes; flagged as an open question for 10 SECONDS.
+- D-20 | 2026-12-09 | Shortage `periods_short` = extra attended periods needed on the CURRENT conducted count | Differs from `PERIODS_NEEDED`, which assumes future classes are held and attended.
+- D-21 | 2026-12-09 | FLAG_BIOMETRIC flags only punches on days with no attendance row; the "unmarked period inside a punch window" clause is not implemented | Period start/end times are not in any input file.
+- D-22 | 2026-12-09 | Duty credit needs an accepted APPLY_DUTY; approval rows alone do nothing | Applications are the ledger events the calculator replays (D-06); an OD mark is never credited by itself (D-12).
+- D-23 | 2026-12-09 | Bereavement "within 3 days" is measured from the first bereavement day | The spec does not say from what; day 3 is accepted, day 4 is E-LATE-BRV.
