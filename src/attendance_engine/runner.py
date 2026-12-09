@@ -14,10 +14,10 @@ from config import rules
 from attendance_engine.counting import Counter
 from attendance_engine.domain.errors import CommandError, ErrorCode
 from attendance_engine.domain.enums import ODType
-from attendance_engine.domain.models import DutyApplication, MedicalApplication
+from attendance_engine.domain.models import BereavementApplication, DutyApplication, MedicalApplication
 from attendance_engine.eligibility import compute_snapshot
 from attendance_engine.leave import ApplicationLedger, adjusted_counts
-from attendance_engine.leave.validators import validate_duty, validate_medical
+from attendance_engine.leave.validators import validate_bereavement, validate_duty, validate_medical
 from attendance_engine.domain.enums import CourseStatus
 from attendance_engine.eligibility.course_status import br09_classify
 from attendance_engine.eligibility.percent import pct
@@ -25,7 +25,7 @@ from attendance_engine.ingest.command_parser import ParsedCommand, parse_command
 from attendance_engine.ingest.loaders import load_all
 from attendance_engine.reports import write_eligibility
 
-IMPLEMENTED = {"APPLY_CONDONATION", "REPORT_ELIGIBILITY", "APPLY_MEDICAL", "APPLY_DUTY"}
+IMPLEMENTED = {"APPLY_CONDONATION", "REPORT_ELIGIBILITY", "APPLY_MEDICAL", "APPLY_DUTY", "APPLY_BEREAVEMENT"}
 
 
 @dataclass
@@ -101,6 +101,19 @@ class Runner:
         validate_duty(cmd.filed_date, self.counter.cal.freeze_date(), otype, d, approved,
                       student.is_final_year, drives, self.ledger.duty_pool_days(sid))
         self.ledger.add(DutyApplication, sid, cmd.filed_date, type=otype, date=d)
+
+    def apply_bereavement(self, cmd: ParsedCommand) -> None:
+        sid = cmd.args["student"]
+        if sid not in self.students:
+            raise CommandError(ErrorCode.NO_STUDENT, sid)
+        frm = _parse_date(cmd.args["from"])
+        try:
+            n = int(cmd.args["days"])
+        except ValueError:
+            raise CommandError(ErrorCode.BAD_CMD, f"days must be an integer, got {cmd.args['days']!r}")
+        used = bool(self.ledger.accepted(BereavementApplication, sid, date.max))
+        validate_bereavement(cmd.filed_date, frm, n, self.counter.cal.freeze_date(), used)
+        self.ledger.add(BereavementApplication, sid, cmd.filed_date, from_date=frm, days=n)
 
     def report_eligibility(self, cmd: ParsedCommand) -> None:
         as_of = self.asof_override or _parse_date(cmd.args["asof"])

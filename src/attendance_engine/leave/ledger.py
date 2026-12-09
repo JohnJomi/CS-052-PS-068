@@ -6,7 +6,8 @@ from typing import Type, TypeVar
 
 from config import rules
 from attendance_engine.domain.enums import ApplicationStatus, ODType
-from attendance_engine.domain.models import Application, DutyApplication, MedicalApplication
+from attendance_engine.domain.models import (
+    Application, BereavementApplication, DutyApplication, MedicalApplication)
 from .adjust import Adjustments
 
 A = TypeVar("A", bound=Application)
@@ -38,5 +39,6 @@ class ApplicationLedger:
             med.update(a.from_date + timedelta(days=i) for i in range((a.to_date - a.from_date).days + 1))
         placement = {a.date for a in self.accepted(DutyApplication, student_id, as_of)
                      if a.type is ODType.PLACEMENT}
-        return Adjustments(medical_dates=frozenset(med), placement_dates=frozenset(placement),
+        brv = {d for a in self.accepted(BereavementApplication, student_id, as_of) for d in a.covered_dates()}
+        return Adjustments(medical_dates=frozenset(med), bereavement_dates=frozenset(brv), placement_dates=frozenset(placement),
                            duty_days=frozenset(self.duty_pool_days(student_id, as_of)))

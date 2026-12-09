@@ -46,3 +46,15 @@ def validate_duty(filed: date, freeze: date, otype: ODType, d: date, approved_ty
     days = sorted(set(existing_pool_days) | {d})
     if d not in days[:rules.DUTY_CAP_DAYS]:
         raise CommandError(ErrorCode.CAP_DUTY, f"{d} is beyond the {rules.DUTY_CAP_DAYS}-day duty pool")
+
+
+def validate_bereavement(filed: date, from_: date, days: int, freeze: date, already_used: bool) -> None:
+    """BR-06: at most BEREAVE_MAX_DAYS consecutive calendar days, filed within BEREAVE_APPLY_DAYS of
+    the first day, once per semester. No documents needed."""
+    check_freeze(filed, freeze)
+    if days < 1 or days > rules.BEREAVE_MAX_DAYS:
+        raise CommandError(ErrorCode.BRV_LEN, f"{days} day(s); allowed 1..{rules.BEREAVE_MAX_DAYS}")
+    if (filed - from_).days > rules.BEREAVE_APPLY_DAYS:
+        raise CommandError(ErrorCode.LATE_BRV, f"filed {filed}, {(filed - from_).days} days after {from_}")
+    if already_used:
+        raise CommandError(ErrorCode.BRV_ONCE, "bereavement already used this semester")

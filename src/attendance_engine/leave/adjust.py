@@ -2,8 +2,8 @@
 
 medical removal (BR-04) -> credits on the post-medical denominator -> percentage (eligibility/percent).
 Credits are applied only to ABSENT slots that medical removal did not remove, in this order:
-placement (uncapped) -> sports/NCC/NSS duty (10% cap on post-medical conducted). Bereavement is
-added ahead of placement by a later step.
+bereavement (uncapped, outside the duty caps, Q-06) -> placement (uncapped) -> sports/NCC/NSS duty
+(10% cap on post-medical conducted).
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from attendance_engine.counting.period_counter import SlotMark
 class Adjustments:
     """Per-student, as-of-date approved leave, already resolved from the ledger."""
     medical_dates: frozenset = frozenset()
+    bereavement_dates: frozenset = frozenset()  # BR-06, up to BEREAVE_MAX_DAYS consecutive days
     placement_dates: frozenset = frozenset()   # BR-06, final-year only (validated at command time)
     duty_days: frozenset = frozenset()         # BR-05, the semester-wide pool already cut to DUTY_CAP_DAYS
 
@@ -63,9 +64,11 @@ def adjusted_counts(slots: Sequence[SlotMark], adj: Adjustments) -> tuple[int, i
     attended = sum(m.weight for i, m in enumerate(slots) if i not in removed and m.attended)
 
     done = set(removed)                                            # a slot is credited at most once
+    bereavement = credit_absent(slots, done, adj.bereavement_dates)  # BR-06, uncapped, no duty cap
+    done |= bereavement
     placement = credit_absent(slots, done, adj.placement_dates)    # BR-06, uncapped
     done |= placement
     duty = credit_absent(slots, done, adj.duty_days,               # BR-05, 10% of post-medical conducted
                          cap=rules.DUTY_CAP_PCT * conducted1 // 100)
-    attended += sum(slots[i].weight for i in placement | duty)
+    attended += sum(slots[i].weight for i in bereavement | placement | duty)
     return conducted1, attended
