@@ -4,7 +4,7 @@ from decimal import Decimal as D
 
 import pytest
 
-from builders import MON, holiday, make_ds, rec, slot, student, working_saturday
+from builders import MON, days, holiday, make_ds, marks, rec, slot, student, working_saturday
 from attendance_engine.counting.period_counter import SlotMark
 from attendance_engine.domain.enums import AttendanceStatus as S
 from attendance_engine.domain.errors import CommandError, ErrorCode
@@ -16,15 +16,6 @@ from attendance_engine.runner import Runner
 
 D0 = date(2026, 7, 6)
 FREEZE = date(2026, 11, 3)
-
-
-def marks(pattern, start=D0):
-    """pattern like 'PPAA' -> one 1-period SlotMark per consecutive day."""
-    return [SlotMark(start + timedelta(days=i), 1, 1, ch == "P") for i, ch in enumerate(pattern)]
-
-
-def window(slots, i, j):
-    return frozenset(m.date for m in slots[i:j + 1])
 
 
 # ---- validation ----
@@ -59,7 +50,7 @@ def test_medical_to_before_from_is_bad_command():
 def test_example_b_fractional_cap_is_floored():
     # conducted 50, attended 33, 8 medical absent periods: cap floor(7.5)=7 -> 33/43 = 76.74
     sl = marks("P" * 33 + "A" * 17)
-    adj = Adjustments(medical_dates=window(sl, 33, 40))  # 8 absent days in window
+    adj = Adjustments(medical_dates=days(sl, 33, 40))  # 8 absent days in window
     c, a = adjusted_counts(sl, adj)
     assert (c, a) == (43, 33) and pct(a, c) == D("76.74")
 
@@ -67,13 +58,13 @@ def test_example_b_fractional_cap_is_floored():
 def test_example_c_medical_lifts_course_out_of_condonation_band():
     # 29/40 = 72.50 condonable; 4 medical absent periods (cap 6) -> 29/36 = 80.56
     sl = marks("P" * 29 + "A" * 11)
-    c, a = adjusted_counts(sl, Adjustments(medical_dates=window(sl, 29, 32)))
+    c, a = adjusted_counts(sl, Adjustments(medical_dates=days(sl, 29, 32)))
     assert (c, a) == (36, 29) and pct(a, c) == D("80.56")
 
 
 def test_cap_stops_removal_at_fifteen_percent():
     sl = marks("P" * 20 + "A" * 20)               # conducted 40 -> cap 6
-    removed = br04_medical_removal(sl, window(sl, 20, 39))  # 20 absent candidates
+    removed = br04_medical_removal(sl, days(sl, 20, 39))  # 20 absent candidates
     assert len(removed) == 6
 
 
@@ -81,7 +72,7 @@ def test_absent_periods_are_removed_before_present_ones():
     sl = marks("PPAAPP")                            # cap floor(.15*6)=0 -> need bigger
     sl = marks("P" * 18 + "AA")                     # conducted 20 -> cap 3
     # window covers 2 present + 2 absent; absents go first, then 1 present
-    removed = br04_medical_removal(sl, window(sl, 16, 19))
+    removed = br04_medical_removal(sl, days(sl, 16, 19))
     assert {sl[i].attended for i in removed} == {False, True}
     assert all(i in removed for i in (18, 19))      # both absent slots removed
     assert len(removed) == 3
@@ -89,7 +80,7 @@ def test_absent_periods_are_removed_before_present_ones():
 
 def test_fewer_candidates_than_cap_removes_only_candidates():
     sl = marks("P" * 8 + "A" * 2)
-    assert len(br04_medical_removal(sl, window(sl, 8, 8))) == 1
+    assert len(br04_medical_removal(sl, days(sl, 8, 8))) == 1
 
 
 def test_no_medical_dates_changes_nothing():

@@ -13,10 +13,11 @@ from typing import Optional
 from config import rules
 from attendance_engine.counting import Counter
 from attendance_engine.domain.errors import CommandError, ErrorCode
-from attendance_engine.domain.models import MedicalApplication
+from attendance_engine.domain.enums import ODType
+from attendance_engine.domain.models import DutyApplication, MedicalApplication
 from attendance_engine.eligibility import compute_snapshot
 from attendance_engine.leave import ApplicationLedger, adjusted_counts
-from attendance_engine.leave.validators import validate_medical
+from attendance_engine.leave.validators import validate_duty, validate_medical
 from attendance_engine.domain.enums import CourseStatus
 from attendance_engine.eligibility.course_status import br09_classify
 from attendance_engine.eligibility.percent import pct
@@ -24,7 +25,7 @@ from attendance_engine.ingest.command_parser import ParsedCommand, parse_command
 from attendance_engine.ingest.loaders import load_all
 from attendance_engine.reports import write_eligibility
 
-IMPLEMENTED = {"APPLY_CONDONATION", "REPORT_ELIGIBILITY", "APPLY_MEDICAL"}
+IMPLEMENTED = {"APPLY_CONDONATION", "REPORT_ELIGIBILITY", "APPLY_MEDICAL", "APPLY_DUTY"}
 
 
 @dataclass
@@ -84,6 +85,22 @@ class Runner:
         cert = cmd.args.get("cert", "")
         validate_medical(cmd.filed_date, frm, to, cert, self.counter.cal.freeze_date())
         self.ledger.add(MedicalApplication, sid, cmd.filed_date, from_date=frm, to_date=to, cert_ref=cert)
+
+    def apply_duty(self, cmd: ParsedCommand) -> None:
+        sid = cmd.args["student"]
+        student = self.students.get(sid)
+        if student is None:
+            raise CommandError(ErrorCode.NO_STUDENT, sid)
+        try:
+            otype = ODType(cmd.args["type"].upper())
+        except ValueError:
+            raise CommandError(ErrorCode.BAD_CMD, f"unknown duty type {cmd.args['type']!r}")
+        d = _parse_date(cmd.args["date"])
+        approved = {a.type for a in self.ds.od_approvals if a.student_id == sid and a.date == d and a.approved}
+        drives = {p.date for p in self.ds.placement_drives}
+        validate_duty(cmd.filed_date, self.counter.cal.freeze_date(), otype, d, approved,
+                      student.is_final_year, drives, self.ledger.duty_pool_days(sid))
+        self.ledger.add(DutyApplication, sid, cmd.filed_date, type=otype, date=d)
 
     def report_eligibility(self, cmd: ParsedCommand) -> None:
         as_of = self.asof_override or _parse_date(cmd.args["asof"])

@@ -1,7 +1,9 @@
 """BR-07: the single place that enforces adjustment ORDER.
 
 medical removal (BR-04) -> credits on the post-medical denominator -> percentage (eligibility/percent).
-Credits (bereavement, placement, duty) are added by later steps of this module.
+Credits are applied only to ABSENT slots that medical removal did not remove, in this order:
+placement (uncapped) -> sports/NCC/NSS duty (10% cap on post-medical conducted). Bereavement is
+added ahead of placement by a later step.
 """
 from __future__ import annotations
 
@@ -17,6 +19,8 @@ from attendance_engine.counting.period_counter import SlotMark
 class Adjustments:
     """Per-student, as-of-date approved leave, already resolved from the ledger."""
     medical_dates: frozenset = frozenset()
+    placement_dates: frozenset = frozenset()   # BR-06, final-year only (validated at command time)
+    duty_days: frozenset = frozenset()         # BR-05, the semester-wide pool already cut to DUTY_CAP_DAYS
 
 
 def br04_medical_removal(slots: Sequence[SlotMark], medical_dates: frozenset) -> set[int]:
@@ -37,8 +41,31 @@ def br04_medical_removal(slots: Sequence[SlotMark], medical_dates: frozenset) ->
     return removed
 
 
+def credit_absent(slots: Sequence[SlotMark], excluded: set[int], dates: frozenset,
+                  cap: int | None = None) -> set[int]:
+    """Indices of absent, not-yet-excluded slots on `dates` to credit as attended, chronological.
+    `cap` limits the credited PERIODS (a slot is skipped if it would overshoot)."""
+    credited, used = set(), 0
+    for i, m in enumerate(slots):
+        if i in excluded or m.attended or m.date not in dates:
+            continue
+        if cap is not None and used + m.weight > cap:
+            continue
+        credited.add(i)
+        used += m.weight
+    return credited
+
+
 def adjusted_counts(slots: Sequence[SlotMark], adj: Adjustments) -> tuple[int, int]:
     """Return (conducted, attended) after the BR-07 ordered adjustments."""
     removed = br04_medical_removal(slots, adj.medical_dates)
-    kept = [m for i, m in enumerate(slots) if i not in removed]
-    return sum(m.weight for m in kept), sum(m.weight for m in kept if m.attended)
+    conducted1 = sum(m.weight for i, m in enumerate(slots) if i not in removed)
+    attended = sum(m.weight for i, m in enumerate(slots) if i not in removed and m.attended)
+
+    done = set(removed)                                            # a slot is credited at most once
+    placement = credit_absent(slots, done, adj.placement_dates)    # BR-06, uncapped
+    done |= placement
+    duty = credit_absent(slots, done, adj.duty_days,               # BR-05, 10% of post-medical conducted
+                         cap=rules.DUTY_CAP_PCT * conducted1 // 100)
+    attended += sum(slots[i].weight for i in placement | duty)
+    return conducted1, attended

@@ -3,12 +3,13 @@
 Semester 2026-07-01..2026-11-20, exam start 2026-11-10 (freeze date 2026-11-03).
 Handy dates: 07-06 Mon, 07-07 Tue, 07-11 Sat, 07-12 Sun, 07-13 Mon, 07-20 Mon.
 """
-from datetime import date
+from datetime import date, timedelta
 
 from attendance_engine.domain.dataset import DataSet
 from attendance_engine.domain.enums import (
     AttendanceStatus as S, CalendarKind, CourseType, EntryType, ODType, Weekday,
 )
+from attendance_engine.counting.period_counter import SlotMark
 from attendance_engine.domain.models import (
     AttendanceRecord, CalendarDay, Course, Enrollment, ODApproval, SemesterConfig,
     Student, TimetableSlot,
@@ -56,3 +57,13 @@ def make_ds(students=None, timetable=None, attendance=(), calendar=(), od_approv
         od_approvals=tuple(od_approvals),
         semester=SEM,
     )
+
+
+def marks(pattern, start=date(2026, 7, 6)):
+    """pattern like 'PPAA' -> one 1-period SlotMark per consecutive day starting at `start`."""
+    return [SlotMark(start + timedelta(days=i), 1, 1, ch == "P") for i, ch in enumerate(pattern)]
+
+
+def days(sl, i, j):
+    """frozenset of the dates of slots i..j inclusive."""
+    return frozenset(m.date for m in sl[i:j + 1])
