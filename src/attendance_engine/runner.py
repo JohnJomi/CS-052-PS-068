@@ -1,7 +1,7 @@
 """Executes a command file against a DataSet and writes outputs (§16).
 
-Implemented commands: APPLY_CONDONATION, REPORT_ELIGIBILITY. Every other recognised command is
-logged as SKIPPED (not implemented yet) so a run never crashes on it (D-10).
+Every command in architecture §5 is implemented. A recognised command missing from IMPLEMENTED is
+logged as SKIPPED so a run never crashes on it (D-10, D-18).
 """
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from datetime import date
 from pathlib import Path
 from typing import Optional
 
-from config import rules
 from attendance_engine.counting import Counter
 from attendance_engine.domain.errors import CommandError, ErrorCode
 from attendance_engine.bonus import (
@@ -55,7 +54,6 @@ class Runner:
         # student_id -> [(filed_date, course_id)] in command order (D-06: ledger, not mutation)
         self.ledger = ApplicationLedger()
         self.condonation_ledger: dict[str, list[tuple[date, str]]] = {}
-        self.accepted_condonations: dict[str, int] = {}
         self.reports: dict[date, dict[str, object]] = {}
         self.registers: dict[tuple[str, date], list] = {}   # (section, asof) -> snapshots
         self.shortages: dict[date, dict[str, object]] = {}
@@ -86,10 +84,11 @@ class Runner:
         if status is not CourseStatus.CONDONABLE:
             raise CommandError(ErrorCode.NOT_CONDONABLE, f"{cid} is {status.value}")
         self.condonation_ledger.setdefault(sid, []).append((cmd.filed_date, cid))
-        if self.accepted_condonations.get(sid, 0) >= rules.MAX_CONDONED:
-            # Kept in the ledger: the snapshot turns this third course into DETAINED (Example D).
+        # Same BR-09 slot assignment the reports use, so the log can never disagree with them.
+        # Kept in the ledger: the snapshot turns a course past the limit into DETAINED (Example D, D-17).
+        snap = self._snapshot(student, cmd.filed_date)
+        if any(r.course_id == cid and r.status is CourseStatus.DETAINED for r in snap.course_results):
             raise CommandError(ErrorCode.CONDONE_MAX, f"{cid}: slots exhausted for {sid}")
-        self.accepted_condonations[sid] = self.accepted_condonations.get(sid, 0) + 1
 
     def apply_medical(self, cmd: ParsedCommand) -> None:
         sid = cmd.args["student"]

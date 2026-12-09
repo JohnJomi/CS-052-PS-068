@@ -54,21 +54,37 @@ def test_freeze_date_itself_is_allowed_next_day_is_rejected():  # BR-12 / Q-09
     assert codes(on) == [] and codes(after) == ["E-FREEZE"]
 
 
-def test_third_condonation_is_rejected_and_course_ends_detained():
-    students = [student("S1")]
+def ds_three_condonable():
+    """Courses C1, C2, C3, each 5 of 7 present (71.43, condonable band 1)."""
     courses = ("C1", "C2", "C3")
     tt = [slot(Weekday.MON, 1, "C1"), slot(Weekday.MON, 2, "C2"), slot(Weekday.MON, 3, "C3")]
     att = []
     for n, c in enumerate(courses, start=1):
         for d, s in zip(MONDAYS, [S.PRESENT] * 5 + [S.ABSENT] * 2):
             att.append(rec(d, n, c, "S1", s))
-    ds = make_ds(students=students, timetable=tt, attendance=att, courses=courses)
-    r = run(ds, *[f"2026-08-31 | APPLY_CONDONATION | student=S1 course={c}" for c in courses],
-            "2026-08-31 | REPORT_ELIGIBILITY | student=S1 asof=2026-10-31")
+    return make_ds(students=[student("S1")], timetable=tt, attendance=att, courses=courses)
+
+
+def condone_then_report(*courses):
+    return run(ds_three_condonable(),
+               *[f"2026-08-31 | APPLY_CONDONATION | student=S1 course={c}" for c in courses],
+               "2026-08-31 | REPORT_ELIGIBILITY | student=S1 asof=2026-10-31")
+
+
+def test_third_condonation_is_rejected_and_course_ends_detained():
+    r = condone_then_report("C1", "C2", "C3")
     assert codes(r) == ["E-CONDONE-MAX"]
     snap = r.reports[date(2026, 10, 31)]["S1"]
     assert [x.status.value for x in snap.course_results] == ["CONDONED", "CONDONED", "DETAINED"]
     assert snap.total_fee == 1000  # two accepted condonations, Rs 500 each (Q-10)
+
+
+def test_repeated_condonation_request_does_not_use_a_second_slot():  # BR-09
+    # Re-filing C1 is not a new slot, so C2 is condoned; the log must agree with the report.
+    r = condone_then_report("C1", "C1", "C2")
+    assert codes(r) == []
+    snap = r.reports[date(2026, 10, 31)]["S1"]
+    assert [x.status.value for x in snap.course_results] == ["CONDONED", "CONDONED", "SHORT"]
 
 
 def test_report_unknown_section_and_bad_asof_are_logged_not_crashes():
