@@ -1,1 +1,3 @@
-"""calendar_svc package."""
+from .calendar import Calendar
+
+__all__ = ["Calendar"]
