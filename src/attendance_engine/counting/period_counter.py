@@ -1,12 +1,12 @@
 """BR-01 / BR-02 / BR-03: conducted and attended period counts per student per course.
 
-Scope note: duty-type ODs (SPORTS/NCC/NSS/PLACEMENT) are counted ABSENT here (D-12) because
-they are credited later through the BR-05/06 caps, which are not implemented yet. Medical
-removal (BR-04) and corrections are likewise not applied yet.
+Duty-type ODs (SPORTS/NCC/NSS/PLACEMENT) are counted ABSENT here (D-12); they are credited
+later through the BR-05/06 caps in leave/adjust.py. Medical removal is also applied there.
 """
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 from config import rules
@@ -39,6 +39,15 @@ def br03_window_start(student: Student, sem_start: date, as_of: date) -> date:
         if day > rules.LATERAL_WINDOW_DAYS:
             return sem_start
     return max(sem_start, student.admission_date)
+
+
+@dataclass(frozen=True)
+class SlotMark:
+    """One conducted slot in a student's counting window, with its base BR-02 outcome."""
+    date: date
+    period_no: int
+    weight: int
+    attended: bool
 
 
 class Counter:
@@ -76,15 +85,18 @@ class Counter:
             self._cache[key] = out
         return self._cache[key]
 
-    def course_counts(self, student: Student, course_id: str, as_of: date) -> tuple[int, int]:
-        """Return (conducted, attended) in periods for one student/course at as_of."""
+    def course_slots(self, student: Student, course_id: str, as_of: date) -> list[SlotMark]:
+        """Conducted slots in the student's BR-03 window with their base BR-02 outcome."""
         start = br03_window_start(student, self.cal.semester.start, as_of)
-        conducted = attended = 0
+        out = []
         for d, period, w in self.conducted_slots(student.section, as_of, course_id):
             if d < start:
                 continue
-            conducted += w
             rec = self._rec.get((student.student_id, d, period, course_id))
-            if br02_is_attended(rec, (student.student_id, d) in self._plain_od):
-                attended += w
-        return conducted, attended
+            out.append(SlotMark(d, period, w, br02_is_attended(rec, (student.student_id, d) in self._plain_od)))
+        return out
+
+    def course_counts(self, student: Student, course_id: str, as_of: date) -> tuple[int, int]:
+        """Base (conducted, attended) in periods, before any BR-04/05/06 adjustment."""
+        slots = self.course_slots(student, course_id, as_of)
+        return sum(m.weight for m in slots), sum(m.weight for m in slots if m.attended)

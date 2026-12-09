@@ -13,7 +13,10 @@ from typing import Optional
 from config import rules
 from attendance_engine.counting import Counter
 from attendance_engine.domain.errors import CommandError, ErrorCode
+from attendance_engine.domain.models import MedicalApplication
 from attendance_engine.eligibility import compute_snapshot
+from attendance_engine.leave import ApplicationLedger, adjusted_counts
+from attendance_engine.leave.validators import validate_medical
 from attendance_engine.domain.enums import CourseStatus
 from attendance_engine.eligibility.course_status import br09_classify
 from attendance_engine.eligibility.percent import pct
@@ -21,7 +24,7 @@ from attendance_engine.ingest.command_parser import ParsedCommand, parse_command
 from attendance_engine.ingest.loaders import load_all
 from attendance_engine.reports import write_eligibility
 
-IMPLEMENTED = {"APPLY_CONDONATION", "REPORT_ELIGIBILITY"}
+IMPLEMENTED = {"APPLY_CONDONATION", "REPORT_ELIGIBILITY", "APPLY_MEDICAL"}
 
 
 @dataclass
@@ -39,6 +42,7 @@ class Runner:
         self.courses = {c.course_id for c in ds.courses}
         self.enrolled = {(e.student_id, e.course_id) for e in ds.enrollments}
         # student_id -> [(filed_date, course_id)] in command order (D-06: ledger, not mutation)
+        self.ledger = ApplicationLedger()
         self.condonation_ledger: dict[str, list[tuple[date, str]]] = {}
         self.accepted_condonations: dict[str, int] = {}
         self.reports: dict[date, dict[str, object]] = {}
@@ -61,7 +65,8 @@ class Runner:
             raise CommandError(ErrorCode.NO_COURSE, f"{cid} (unknown or not enrolled for {sid})")
         if cmd.filed_date > self.counter.cal.freeze_date():  # BR-12: freeze date itself is allowed (Q-09)
             raise CommandError(ErrorCode.FREEZE, f"filed {cmd.filed_date}")
-        conducted, attended = self.counter.course_counts(student, cid, cmd.filed_date)
+        conducted, attended = adjusted_counts(
+            self.counter.course_slots(student, cid, cmd.filed_date), self.ledger.adjustments(sid, cmd.filed_date))
         status, _ = br09_classify(pct(attended, conducted))
         if status is not CourseStatus.CONDONABLE:
             raise CommandError(ErrorCode.NOT_CONDONABLE, f"{cid} is {status.value}")
@@ -70,6 +75,15 @@ class Runner:
             # Kept in the ledger: the snapshot turns this third course into DETAINED (Example D).
             raise CommandError(ErrorCode.CONDONE_MAX, f"{cid}: slots exhausted for {sid}")
         self.accepted_condonations[sid] = self.accepted_condonations.get(sid, 0) + 1
+
+    def apply_medical(self, cmd: ParsedCommand) -> None:
+        sid = cmd.args["student"]
+        if sid not in self.students:
+            raise CommandError(ErrorCode.NO_STUDENT, sid)
+        frm, to = _parse_date(cmd.args["from"]), _parse_date(cmd.args["to"])
+        cert = cmd.args.get("cert", "")
+        validate_medical(cmd.filed_date, frm, to, cert, self.counter.cal.freeze_date())
+        self.ledger.add(MedicalApplication, sid, cmd.filed_date, from_date=frm, to_date=to, cert_ref=cert)
 
     def report_eligibility(self, cmd: ParsedCommand) -> None:
         as_of = self.asof_override or _parse_date(cmd.args["asof"])
@@ -85,7 +99,8 @@ class Runner:
                 raise CommandError(ErrorCode.NO_STUDENT, f"no students in section {sec}")
         bucket = self.reports.setdefault(as_of, {})
         for s in targets:
-            bucket[s.student_id] = compute_snapshot(self.counter, s, as_of, self._requests(s.student_id, as_of))
+            bucket[s.student_id] = compute_snapshot(self.counter, s, as_of, self._requests(s.student_id, as_of),
+                                                          self.ledger.adjustments(s.student_id, as_of))
 
     # ---- driver ----
     def run(self, commands: list[ParsedCommand]) -> None:
