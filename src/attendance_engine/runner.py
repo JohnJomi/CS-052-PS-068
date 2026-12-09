@@ -26,10 +26,11 @@ from attendance_engine.eligibility.percent import pct
 from attendance_engine.ingest.command_parser import ParsedCommand, parse_commands
 from attendance_engine.ingest.letters import letter_filename, render_letter
 from attendance_engine.ingest.loaders import load_all
-from attendance_engine.reports import write_eligibility
+from attendance_engine.reports import write_eligibility, write_register, write_shortage
 
 IMPLEMENTED = {"APPLY_CONDONATION", "REPORT_ELIGIBILITY", "APPLY_MEDICAL", "APPLY_DUTY", "APPLY_BEREAVEMENT",
-               "CORRECT", "PRINCIPAL_CORRECT", "RUN_WARNINGS"}
+               "CORRECT", "PRINCIPAL_CORRECT", "RUN_WARNINGS",
+               "REPORT_REGISTER", "REPORT_SHORTAGE"}
 
 
 @dataclass
@@ -53,6 +54,8 @@ class Runner:
         self.condonation_ledger: dict[str, list[tuple[date, str]]] = {}
         self.accepted_condonations: dict[str, int] = {}
         self.reports: dict[date, dict[str, object]] = {}
+        self.registers: dict[tuple[str, date], list] = {}   # (section, asof) -> snapshots
+        self.shortages: dict[date, dict[str, object]] = {}
         self.result = RunResult()
 
     # ---- helpers ----
@@ -170,22 +173,43 @@ class Runner:
                 if ev.cutoff_date == cutoffs[-1]:               # only this month's new warnings
                     self.result.letters[letter_filename(ev)] = render_letter(s, ev)
 
+    def _section_snapshots(self, cmd: ParsedCommand, as_of: date) -> list:
+        sec = cmd.args["section"]
+        targets = [s for s in self.ds.students if s.section == sec]
+        if not targets:
+            raise CommandError(ErrorCode.NO_STUDENT, f"no students in section {sec}")
+        return [self._snapshot(s, as_of) for s in targets]
+
+    def _snapshot(self, student, as_of: date):
+        return compute_snapshot(self.counter, student, as_of, self._requests(student.student_id, as_of),
+                                self.ledger.adjustments(student.student_id, as_of))
+
+    def _asof(self, cmd: ParsedCommand) -> date:
+        return self.asof_override or _parse_date(cmd.args["asof"])
+
     def report_eligibility(self, cmd: ParsedCommand) -> None:
-        as_of = self.asof_override or _parse_date(cmd.args["asof"])
+        as_of = self._asof(cmd)
         if "student" in cmd.args:
             sid = cmd.args["student"]
             if sid not in self.students:
                 raise CommandError(ErrorCode.NO_STUDENT, sid)
-            targets = [self.students[sid]]
+            snaps = [self._snapshot(self.students[sid], as_of)]
         else:
-            sec = cmd.args["section"]
-            targets = [s for s in self.ds.students if s.section == sec]
-            if not targets:
-                raise CommandError(ErrorCode.NO_STUDENT, f"no students in section {sec}")
+            snaps = self._section_snapshots(cmd, as_of)
         bucket = self.reports.setdefault(as_of, {})
-        for s in targets:
-            bucket[s.student_id] = compute_snapshot(self.counter, s, as_of, self._requests(s.student_id, as_of),
-                                                          self.ledger.adjustments(s.student_id, as_of))
+        for snap in snaps:
+            bucket[snap.student_id] = snap
+
+    def report_register(self, cmd: ParsedCommand) -> None:
+        as_of = self._asof(cmd)
+        self.registers[(cmd.args["section"], as_of)] = self._section_snapshots(cmd, as_of)
+
+    def report_shortage(self, cmd: ParsedCommand) -> None:
+        as_of = self._asof(cmd)
+        snaps = self._section_snapshots(cmd, as_of)          # validate first: a rejected command writes nothing
+        bucket = self.shortages.setdefault(as_of, {})
+        for snap in snaps:
+            bucket[snap.student_id] = snap
 
     # ---- driver ----
     def run(self, commands: list[ParsedCommand]) -> None:
@@ -224,6 +248,15 @@ def run_all(data_dir, commands_path, out_dir, asof: Optional[date] = None) -> Ru
     lines = [f"line {e.line_no} | {e.error.code.value} | {e.error.message} | {e.raw}" for e in parse_errors]
     lines += runner.result.rejections
     lines.sort(key=lambda l: int(l.split()[1]))
+    names = {s.student_id: s.name for s in ds.students}
+    for (section, as_of), snaps in sorted(runner.registers.items()):
+        p = out / f"register_{section}_{as_of.isoformat()}.csv"
+        write_register(p, snaps, names)
+        runner.result.outputs.append(p)
+    for as_of in sorted(runner.shortages):
+        p = out / f"shortage_{as_of.isoformat()}.csv"
+        write_shortage(p, runner.shortages[as_of].values())
+        runner.result.outputs.append(p)
     for name, text in sorted(runner.result.letters.items()):
         (out / "letters").mkdir(exist_ok=True)
         (out / "letters" / name).write_text(text, encoding="utf-8")
