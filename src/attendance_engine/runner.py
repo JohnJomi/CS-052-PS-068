@@ -13,6 +13,8 @@ from typing import Optional
 from config import rules
 from attendance_engine.counting import Counter
 from attendance_engine.domain.errors import CommandError, ErrorCode
+from attendance_engine.bonus import (
+    flag_biometric, write_biometric_flags, write_periods_needed)
 from attendance_engine.discipline import cutoff_dates, replay_warnings
 from attendance_engine.domain.enums import AttendanceStatus, ODType
 from attendance_engine.domain.models import BereavementApplication, Correction, DutyApplication, MedicalApplication
@@ -30,7 +32,8 @@ from attendance_engine.reports import write_eligibility, write_register, write_s
 
 IMPLEMENTED = {"APPLY_CONDONATION", "REPORT_ELIGIBILITY", "APPLY_MEDICAL", "APPLY_DUTY", "APPLY_BEREAVEMENT",
                "CORRECT", "PRINCIPAL_CORRECT", "RUN_WARNINGS",
-               "REPORT_REGISTER", "REPORT_SHORTAGE"}
+               "REPORT_REGISTER", "REPORT_SHORTAGE",
+               "PERIODS_NEEDED", "FLAG_BIOMETRIC"}
 
 
 @dataclass
@@ -56,6 +59,8 @@ class Runner:
         self.reports: dict[date, dict[str, object]] = {}
         self.registers: dict[tuple[str, date], list] = {}   # (section, asof) -> snapshots
         self.shortages: dict[date, dict[str, object]] = {}
+        self.needed: dict[date, dict[str, object]] = {}
+        self.biometric_flags: dict[date, list] = {}
         self.result = RunResult()
 
     # ---- helpers ----
@@ -211,6 +216,17 @@ class Runner:
         for snap in snaps:
             bucket[snap.student_id] = snap
 
+    def periods_needed(self, cmd: ParsedCommand) -> None:
+        as_of = self._asof(cmd)
+        sid = cmd.args["student"]
+        if sid not in self.students:
+            raise CommandError(ErrorCode.NO_STUDENT, sid)
+        self.needed.setdefault(as_of, {})[sid] = self._snapshot(self.students[sid], as_of)
+
+    def flag_biometric(self, cmd: ParsedCommand) -> None:
+        as_of = self._asof(cmd)
+        self.biometric_flags[as_of] = flag_biometric(self.counter, as_of)
+
     # ---- driver ----
     def run(self, commands: list[ParsedCommand]) -> None:
         for cmd in commands:
@@ -256,6 +272,14 @@ def run_all(data_dir, commands_path, out_dir, asof: Optional[date] = None) -> Ru
     for as_of in sorted(runner.shortages):
         p = out / f"shortage_{as_of.isoformat()}.csv"
         write_shortage(p, runner.shortages[as_of].values())
+        runner.result.outputs.append(p)
+    for as_of in sorted(runner.needed):
+        p = out / f"periods_needed_{as_of.isoformat()}.csv"
+        write_periods_needed(p, runner.needed[as_of].values())
+        runner.result.outputs.append(p)
+    for as_of in sorted(runner.biometric_flags):
+        p = out / f"biometric_flags_{as_of.isoformat()}.csv"
+        write_biometric_flags(p, runner.biometric_flags[as_of])
         runner.result.outputs.append(p)
     for name, text in sorted(runner.result.letters.items()):
         (out / "letters").mkdir(exist_ok=True)

@@ -67,6 +67,7 @@ class Counter:
         self._plain_od: set[tuple[str, date]] = {
             (a.student_id, a.date) for a in ds.od_approvals if a.approved and not a.type.is_duty}
         self._cache: dict[tuple[str, date, str], list[tuple[date, int, int]]] = {}
+        self._marked_days: set[tuple[str, date]] = {(r.student_id, r.date) for r in ds.attendance}
         self._corr: dict[tuple[str, date, int, str], list[Correction]] = defaultdict(list)
         self._corr_all: list[Correction] = []
 
@@ -75,6 +76,11 @@ class Counter:
         self._corr[(c.student_id, c.date, c.period_no, c.course_id)].append(c)
         self._corr_all.append(c)
         self._cache.clear()
+
+    def has_mark(self, sid: str, d: date, as_of: date) -> bool:
+        """True if the student has any attendance row on d (base data, or a correction logged by as_of)."""
+        return (sid, d) in self._marked_days or any(
+            c.student_id == sid and c.date == d and c.logged_at <= as_of for c in self._corr_all)
 
     def effective_record(self, sid: str, d: date, period: int, course_id: str,
                          as_of: date) -> AttendanceRecord | None:
