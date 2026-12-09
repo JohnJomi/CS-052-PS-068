@@ -33,6 +33,9 @@ class Calendar:
             return d in self._working_sat
         return True
 
+    def is_holiday(self, d: date) -> bool:
+        return d in self._holidays and self.semester.start <= d <= self.semester.end
+
     def effective_weekday(self, d: date) -> Weekday:
         """BR-01: a working Saturday follows the timetable of the weekday it replaces."""
         if d in self._working_sat and self._working_sat[d] is not None:

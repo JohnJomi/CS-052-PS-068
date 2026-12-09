@@ -1,6 +1,6 @@
 """compute_snapshot: pure function of (data, requests, as_of) (D-04).
 
-Counts go through leave.adjust.adjusted_counts (BR-04/05/06 order, BR-07).
+Counts go through leave.adjust.adjusted_counts (BR-04/05/06 order, BR-07); fines via BR-11.
 """
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from datetime import date
 from typing import Iterable
 
 from attendance_engine.counting import Counter
+from attendance_engine.discipline import br11_fine
 from attendance_engine.domain.enums import CourseStatus
 from attendance_engine.domain.models import CourseResult, Student, StudentSnapshot
 from attendance_engine.leave.adjust import Adjustments, adjusted_counts
@@ -41,5 +42,5 @@ def compute_snapshot(counter: Counter, student: Student, as_of: date,
         overall_pct=overall,
         semester_status=br08_semester_status((r.status for r in live), overall),
         total_fee=sum(r.fee for r in results),  # fees stay reported even if detained (Q-10)
-        total_fine=0,
+        total_fine=br11_fine(counter, student, as_of, adjustments),
     )
