@@ -17,3 +17,6 @@ Format: `D-NN | date | decision | reason`
 - D-13 | 2026-11-25 | 20-day duty pool chosen once per semester, before per-course work | The cap is shared across courses.
 - D-14 | 2026-11-25 | Package named `ingest/`, not `io/` | Avoids shadowing the stdlib `io` module.
 - D-15 | 2026-11-25 | NOT_ELIGIBLE (course detention) is separate from SEMESTER_DETAINED (>= 3 courses) | They are different outcomes.
+- D-16 | 2026-12-09 | Duty-type ODs count as absent until BR-05/06 credit them | Keeps the duty caps effective (D-12); known gap, so eligibility is understated for duty-heavy students.
+- D-17 | 2026-12-09 | Third condonation request is logged E-CONDONE-MAX but kept in the ledger | Diagram B / Example D need that course to end DETAINED.
+- D-18 | 2026-12-09 | Unimplemented commands are logged `SKIPPED`, not given an error code | The §8 code list is fixed; a skip is not a rejection of the input.

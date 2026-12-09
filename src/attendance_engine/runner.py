@@ -1,0 +1,129 @@
+"""Executes a command file against a DataSet and writes outputs (§16).
+
+Implemented commands: APPLY_CONDONATION, REPORT_ELIGIBILITY. Every other recognised command is
+logged as SKIPPED (not implemented yet) so a run never crashes on it (D-10).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+from typing import Optional
+
+from config import rules
+from attendance_engine.counting import Counter
+from attendance_engine.domain.errors import CommandError, ErrorCode
+from attendance_engine.eligibility import compute_snapshot
+from attendance_engine.domain.enums import CourseStatus
+from attendance_engine.eligibility.course_status import br09_classify
+from attendance_engine.eligibility.percent import pct
+from attendance_engine.ingest.command_parser import ParsedCommand, parse_commands
+from attendance_engine.ingest.loaders import load_all
+from attendance_engine.reports import write_eligibility
+
+IMPLEMENTED = {"APPLY_CONDONATION", "REPORT_ELIGIBILITY"}
+
+
+@dataclass
+class RunResult:
+    rejections: list[str] = field(default_factory=list)
+    outputs: list[Path] = field(default_factory=list)
+
+
+class Runner:
+    def __init__(self, ds, asof_override: Optional[date] = None):
+        self.ds = ds
+        self.counter = Counter(ds)
+        self.asof_override = asof_override
+        self.students = {s.student_id: s for s in ds.students}
+        self.courses = {c.course_id for c in ds.courses}
+        self.enrolled = {(e.student_id, e.course_id) for e in ds.enrollments}
+        # student_id -> [(filed_date, course_id)] in command order (D-06: ledger, not mutation)
+        self.condonation_ledger: dict[str, list[tuple[date, str]]] = {}
+        self.accepted_condonations: dict[str, int] = {}
+        self.reports: dict[date, dict[str, object]] = {}
+        self.result = RunResult()
+
+    # ---- helpers ----
+    def _reject(self, cmd: ParsedCommand, err: CommandError) -> None:
+        self.result.rejections.append(f"line {cmd.line_no} | {err.code.value} | {err.message} | {cmd.raw}")
+
+    def _requests(self, student_id: str, as_of: date) -> list[str]:
+        return [c for filed, c in self.condonation_ledger.get(student_id, []) if filed <= as_of]
+
+    # ---- commands ----
+    def apply_condonation(self, cmd: ParsedCommand) -> None:
+        sid, cid = cmd.args["student"], cmd.args["course"]
+        student = self.students.get(sid)
+        if student is None:
+            raise CommandError(ErrorCode.NO_STUDENT, sid)
+        if cid not in self.courses or (sid, cid) not in self.enrolled:
+            raise CommandError(ErrorCode.NO_COURSE, f"{cid} (unknown or not enrolled for {sid})")
+        if cmd.filed_date > self.counter.cal.freeze_date():  # BR-12: freeze date itself is allowed (Q-09)
+            raise CommandError(ErrorCode.FREEZE, f"filed {cmd.filed_date}")
+        conducted, attended = self.counter.course_counts(student, cid, cmd.filed_date)
+        status, _ = br09_classify(pct(attended, conducted))
+        if status is not CourseStatus.CONDONABLE:
+            raise CommandError(ErrorCode.NOT_CONDONABLE, f"{cid} is {status.value}")
+        self.condonation_ledger.setdefault(sid, []).append((cmd.filed_date, cid))
+        if self.accepted_condonations.get(sid, 0) >= rules.MAX_CONDONED:
+            # Kept in the ledger: the snapshot turns this third course into DETAINED (Example D).
+            raise CommandError(ErrorCode.CONDONE_MAX, f"{cid}: slots exhausted for {sid}")
+        self.accepted_condonations[sid] = self.accepted_condonations.get(sid, 0) + 1
+
+    def report_eligibility(self, cmd: ParsedCommand) -> None:
+        as_of = self.asof_override or _parse_date(cmd.args["asof"])
+        if "student" in cmd.args:
+            sid = cmd.args["student"]
+            if sid not in self.students:
+                raise CommandError(ErrorCode.NO_STUDENT, sid)
+            targets = [self.students[sid]]
+        else:
+            sec = cmd.args["section"]
+            targets = [s for s in self.ds.students if s.section == sec]
+            if not targets:
+                raise CommandError(ErrorCode.NO_STUDENT, f"no students in section {sec}")
+        bucket = self.reports.setdefault(as_of, {})
+        for s in targets:
+            bucket[s.student_id] = compute_snapshot(self.counter, s, as_of, self._requests(s.student_id, as_of))
+
+    # ---- driver ----
+    def run(self, commands: list[ParsedCommand]) -> None:
+        for cmd in commands:
+            if cmd.name not in IMPLEMENTED:
+                self.result.rejections.append(
+                    f"line {cmd.line_no} | SKIPPED | {cmd.name} not implemented yet | {cmd.raw}")
+                continue
+            try:
+                getattr(self, cmd.name.lower())(cmd)
+            except CommandError as e:
+                self._reject(cmd, e)
+            except ValueError as e:  # e.g. malformed asof date: bad command, never a crash
+                self._reject(cmd, CommandError(ErrorCode.BAD_CMD, str(e)))
+
+
+def _parse_date(v: str) -> date:
+    try:
+        return date.fromisoformat(v)
+    except ValueError:
+        raise ValueError(f"invalid date {v!r}")
+
+
+def run_all(data_dir, commands_path, out_dir, asof: Optional[date] = None) -> RunResult:
+    ds = load_all(data_dir)  # InputFileError propagates -> CLI exits non-zero
+    commands, parse_errors = parse_commands(commands_path)
+    runner = Runner(ds, asof)
+    # Parse errors and commands are merged back into file order for the log.
+    runner.run(commands)
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    for as_of in sorted(runner.reports):
+        p = out / f"eligibility_{as_of.isoformat()}.csv"
+        write_eligibility(p, runner.reports[as_of].values())
+        runner.result.outputs.append(p)
+    lines = [f"line {e.line_no} | {e.error.code.value} | {e.error.message} | {e.raw}" for e in parse_errors]
+    lines += runner.result.rejections
+    lines.sort(key=lambda l: int(l.split()[1]))
+    (out / "rejections.log").write_text("".join(l + "\n" for l in lines), encoding="utf-8")
+    runner.result.rejections = lines
+    return runner.result
