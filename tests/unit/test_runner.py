@@ -78,7 +78,9 @@ def test_report_unknown_section_and_bad_asof_are_logged_not_crashes():
     assert codes(r) == ["E-NO-STUDENT", "E-BAD-CMD"]
 
 
-def test_unimplemented_commands_are_skipped_not_crashes():
+def test_unimplemented_commands_are_skipped_not_crashes(monkeypatch):
+    import attendance_engine.runner as runner_mod
+    monkeypatch.setattr(runner_mod, "IMPLEMENTED", set())      # simulate a command the engine lacks
     r = run(ds_band(), "2026-10-31 | RUN_WARNINGS | month=2026-10")
     assert codes(r) == ["SKIPPED"]
 
@@ -101,7 +103,7 @@ def test_cli_end_to_end_on_fixtures(tmp_path):
     assert report[0] == "student_id,course_id,conducted,attended,pct,status,fee,fine"
     assert "S001,OVERALL,4,2,50.00,NOT_ELIGIBLE,0,0" in report
     log = (tmp_path / "out" / "rejections.log").read_text()
-    assert "E-NOT-CONDONABLE" in log and "SKIPPED" in log
+    assert "E-NOT-CONDONABLE" in log and "SKIPPED" not in log
 
 
 def test_cli_output_is_deterministic(tmp_path):

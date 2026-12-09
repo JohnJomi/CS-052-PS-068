@@ -13,6 +13,7 @@ from typing import Optional
 from config import rules
 from attendance_engine.counting import Counter
 from attendance_engine.domain.errors import CommandError, ErrorCode
+from attendance_engine.discipline import cutoff_dates, replay_warnings
 from attendance_engine.domain.enums import AttendanceStatus, ODType
 from attendance_engine.domain.models import BereavementApplication, Correction, DutyApplication, MedicalApplication
 from attendance_engine.eligibility import compute_snapshot
@@ -23,11 +24,12 @@ from attendance_engine.domain.enums import CourseStatus
 from attendance_engine.eligibility.course_status import br09_classify
 from attendance_engine.eligibility.percent import pct
 from attendance_engine.ingest.command_parser import ParsedCommand, parse_commands
+from attendance_engine.ingest.letters import letter_filename, render_letter
 from attendance_engine.ingest.loaders import load_all
 from attendance_engine.reports import write_eligibility
 
 IMPLEMENTED = {"APPLY_CONDONATION", "REPORT_ELIGIBILITY", "APPLY_MEDICAL", "APPLY_DUTY", "APPLY_BEREAVEMENT",
-               "CORRECT", "PRINCIPAL_CORRECT"}
+               "CORRECT", "PRINCIPAL_CORRECT", "RUN_WARNINGS"}
 
 
 @dataclass
@@ -35,6 +37,7 @@ class RunResult:
     rejections: list[str] = field(default_factory=list)
     outputs: list[Path] = field(default_factory=list)
     audit: list[str] = field(default_factory=list)
+    letters: dict[str, str] = field(default_factory=dict)   # filename -> text
 
 
 class Runner:
@@ -148,6 +151,25 @@ class Runner:
     def principal_correct(self, cmd: ParsedCommand) -> None:
         self._correct(cmd, by_principal=True)
 
+    def run_warnings(self, cmd: ParsedCommand) -> None:
+        month = cmd.args["month"]
+        try:
+            y, m = (int(x) for x in month.split("-"))
+            date(y, m, 1)
+        except ValueError:
+            raise CommandError(ErrorCode.BAD_CMD, f"month must be YYYY-MM, got {month!r}")
+        sem = self.counter.cal.semester
+        cutoffs = cutoff_dates(sem.start, sem.end, (y, m))
+        if not cutoffs:
+            raise CommandError(ErrorCode.BAD_CMD, f"month {month} is outside the semester")
+        for s in sorted(self.ds.students, key=lambda x: x.student_id):
+            overalls = [(c, compute_snapshot(self.counter, s, c, self._requests(s.student_id, c),
+                                             self.ledger.adjustments(s.student_id, c)).overall_pct)
+                        for c in cutoffs]
+            for ev in replay_warnings(s.student_id, overalls):
+                if ev.cutoff_date == cutoffs[-1]:               # only this month's new warnings
+                    self.result.letters[letter_filename(ev)] = render_letter(s, ev)
+
     def report_eligibility(self, cmd: ParsedCommand) -> None:
         as_of = self.asof_override or _parse_date(cmd.args["asof"])
         if "student" in cmd.args:
@@ -202,6 +224,9 @@ def run_all(data_dir, commands_path, out_dir, asof: Optional[date] = None) -> Ru
     lines = [f"line {e.line_no} | {e.error.code.value} | {e.error.message} | {e.raw}" for e in parse_errors]
     lines += runner.result.rejections
     lines.sort(key=lambda l: int(l.split()[1]))
+    for name, text in sorted(runner.result.letters.items()):
+        (out / "letters").mkdir(exist_ok=True)
+        (out / "letters" / name).write_text(text, encoding="utf-8")
     (out / "audit.log").write_text("".join(l + "\n" for l in runner.result.audit), encoding="utf-8")
     (out / "rejections.log").write_text("".join(l + "\n" for l in lines), encoding="utf-8")
     runner.result.rejections = lines
